@@ -15,6 +15,14 @@ const selectedGearId = ref(null);
 const selectedArtistId = ref(null);
 const artistReturnSection = ref(null);
 const isEditing = ref(true);
+const isEditingArtist = ref(false);
+const isEditingAlbum = ref(false);
+const isEditingGear = ref(false);
+const albumReturnSection = ref(null);
+const quickAlbumOpen = ref(false);
+const quickAlbumTitle = ref("");
+const quickAlbumYear = ref("");
+const quickAlbumCoverUrl = ref("");
 const search = ref("");
 const artistSearch = ref("");
 const artistDropdownOpen = ref(false);
@@ -124,6 +132,29 @@ const selectedSong = computed(() =>
 
 const selectedAmp = computed(() => gear.value.find((item) => item.id === draft.gear_id && item.type === "amp") ?? null);
 
+const songsForArtist = computed(() => {
+  if (!selectedArtistId.value) return [];
+  return songs.value.filter((song) => song.artist_id === selectedArtistId.value);
+});
+
+const albumsForArtist = computed(() => {
+  if (!selectedArtistId.value) return [];
+  return albums.value.filter((album) => album.artist_id === selectedArtistId.value);
+});
+
+const songsForAlbum = computed(() => {
+  if (!selectedAlbumId.value) return [];
+  return songs.value.filter((song) => song.album_id === selectedAlbumId.value);
+});
+
+const currentSongAlbum = computed(() =>
+  albums.value.find((album) => album.id === draft.album_id) ?? null
+);
+
+const currentSongCoverUrl = computed(() =>
+  currentSongAlbum.value?.cover_url ?? ""
+);
+
 function setDraft(song) {
   const toneSettings = { ...(song?.tone_settings ?? {}) };
   if (Object.hasOwn(toneSettings, "Mid") && !Object.hasOwn(toneSettings, "Middle")) {
@@ -204,6 +235,10 @@ function startNewSong() {
   selectedId.value = null;
   selectedAlbumId.value = null;
   selectedGearId.value = null;
+  quickAlbumOpen.value = false;
+  quickAlbumTitle.value = "";
+  quickAlbumYear.value = "";
+  quickAlbumCoverUrl.value = "";
   setDraft(null);
   artistSearch.value = "";
   resetMessages();
@@ -213,16 +248,26 @@ function editSong(song) {
   section.value = "songs";
   selectedId.value = song.id;
   isEditing.value = false;
+  quickAlbumOpen.value = false;
+  quickAlbumTitle.value = "";
+  quickAlbumYear.value = "";
+  quickAlbumCoverUrl.value = "";
   setDraft(song);
   resetMessages();
 }
 
-function startNewAlbum() {
+function startNewAlbum(returnSection = null) {
   section.value = "albums";
   selectedAlbumId.value = null;
-  artistSearch.value = "";
+  albumReturnSection.value = returnSection;
+  isEditingAlbum.value = true;
+  artistSearch.value = returnSection === "songs" && draft.artist ? draft.artist : "";
   artistDropdownOpen.value = false;
   Object.assign(albumDraft, emptyAlbum());
+  if (returnSection === "songs" && draft.artist_id) {
+    albumDraft.artist_id = draft.artist_id;
+    albumDraft.artist = draft.artist;
+  }
   resetMessages();
 }
 
@@ -231,6 +276,7 @@ function startNewArtist(returnSection = null) {
   selectedArtistId.value = null;
   artistReturnSection.value = returnSection;
   isEditing.value = true;
+  isEditingArtist.value = true;
   artistSearch.value = "";
   artistDropdownOpen.value = false;
   Object.assign(artistDraft, emptyArtist());
@@ -240,6 +286,7 @@ function startNewArtist(returnSection = null) {
 function editArtist(artist) {
   section.value = "artists";
   selectedArtistId.value = artist.id;
+  isEditingArtist.value = false;
   Object.assign(artistDraft, { name: artist.name ?? "", notes: artist.notes ?? "" });
   resetMessages();
 }
@@ -247,6 +294,7 @@ function editArtist(artist) {
 function editAlbum(album) {
   section.value = "albums";
   selectedAlbumId.value = album.id;
+  isEditingAlbum.value = false;
   Object.assign(albumDraft, {
     title: album.title ?? "",
     artist: album.artist ?? "",
@@ -262,6 +310,7 @@ function editAlbum(album) {
 function startNewGear() {
   section.value = "gear";
   selectedGearId.value = null;
+  isEditingGear.value = true;
   customGearControl.value = "";
   Object.assign(gearDraft, emptyGear());
   resetMessages();
@@ -270,6 +319,7 @@ function startNewGear() {
 function editGear(item) {
   section.value = "gear";
   selectedGearId.value = item.id;
+  isEditingGear.value = false;
   Object.assign(gearDraft, {
     ...item,
     settings: { ...(item.settings ?? {}) },
@@ -311,34 +361,174 @@ function clearAlbumArtistSelection() {
   albumDraft.artist = "";
 }
 
+async function uploadCoverFile(file) {
+  if (!file) return null;
+  if (!["image/jpeg", "image/png"].includes(file.type)) {
+    throw new Error("Choose a JPG or PNG image.");
+  }
+  if (file.size > 5 * 1024 * 1024) {
+    throw new Error("Album artwork must be 5 MB or smaller.");
+  }
+  const extension = file.type === "image/png" ? "png" : "jpg";
+  const path = `${session.value.user.id}/${crypto.randomUUID()}.${extension}`;
+  const { data, error: uploadError } = await props.supabase.storage
+    .from("album-covers")
+    .upload(path, file, { contentType: file.type, upsert: false });
+  if (uploadError) throw uploadError;
+  return props.supabase.storage.from("album-covers").getPublicUrl(data.path).data.publicUrl;
+}
+
 async function uploadAlbumCover(event) {
   const file = event.target.files?.[0];
   if (!file) return;
   resetMessages();
-  if (!["image/jpeg", "image/png"].includes(file.type)) {
-    error.value = "Choose a JPG or PNG image.";
-    event.target.value = "";
-    return;
-  }
-  if (file.size > 5 * 1024 * 1024) {
-    error.value = "Album artwork must be 5 MB or smaller.";
-    event.target.value = "";
-    return;
-  }
   isUploadingCover.value = true;
   try {
-    const extension = file.type === "image/png" ? "png" : "jpg";
-    const path = `${session.value.user.id}/${crypto.randomUUID()}.${extension}`;
-    const { data, error: uploadError } = await props.supabase.storage
-      .from("album-covers")
-      .upload(path, file, { contentType: file.type, upsert: false });
-    if (uploadError) throw uploadError;
-    albumDraft.cover_url = props.supabase.storage.from("album-covers").getPublicUrl(data.path).data.publicUrl;
+    albumDraft.cover_url = await uploadCoverFile(file);
   } catch (cause) {
     error.value = cause.message || "Album artwork could not be uploaded.";
   } finally {
     isUploadingCover.value = false;
     event.target.value = "";
+  }
+}
+
+async function uploadCoverForSelectedAlbum(event) {
+  const file = event.target.files?.[0];
+  if (!file || !currentSongAlbum.value) return;
+  resetMessages();
+  isUploadingCover.value = true;
+  try {
+    const url = await uploadCoverFile(file);
+    const updated = await apiRequest(`/api/albums/${currentSongAlbum.value.id}`, {
+      method: "PUT",
+      body: JSON.stringify({
+        title: currentSongAlbum.value.title,
+        artist: currentSongAlbum.value.artist,
+        artist_id: currentSongAlbum.value.artist_id,
+        cover_url: url,
+        year: currentSongAlbum.value.year,
+        notes: currentSongAlbum.value.notes ?? "",
+      }),
+    });
+    const index = albums.value.findIndex((a) => a.id === updated.id);
+    if (index >= 0) albums.value.splice(index, 1, updated);
+    notice.value = "Album cover updated.";
+  } catch (cause) {
+    error.value = cause.message || "Cover could not be uploaded.";
+  } finally {
+    isUploadingCover.value = false;
+    event.target.value = "";
+  }
+}
+
+async function removeSelectedAlbumCover() {
+  if (!currentSongAlbum.value) return;
+  resetMessages();
+  try {
+    const updated = await apiRequest(`/api/albums/${currentSongAlbum.value.id}`, {
+      method: "PUT",
+      body: JSON.stringify({
+        title: currentSongAlbum.value.title,
+        artist: currentSongAlbum.value.artist,
+        artist_id: currentSongAlbum.value.artist_id,
+        cover_url: "",
+        year: currentSongAlbum.value.year,
+        notes: currentSongAlbum.value.notes ?? "",
+      }),
+    });
+    const index = albums.value.findIndex((a) => a.id === updated.id);
+    if (index >= 0) albums.value.splice(index, 1, updated);
+    notice.value = "Album cover removed.";
+  } catch (cause) {
+    error.value = cause.message;
+  }
+}
+
+async function uploadCoverForNewAlbum(event) {
+  const file = event.target.files?.[0];
+  if (!file) return;
+  resetMessages();
+  if (!draft.artist_id) {
+    error.value = "Please select an artist first so the playlist can be linked.";
+    event.target.value = "";
+    return;
+  }
+  isUploadingCover.value = true;
+  try {
+    const url = await uploadCoverFile(file);
+    quickAlbumCoverUrl.value = url;
+    if (!quickAlbumTitle.value) {
+      quickAlbumTitle.value = draft.title ? draft.title : "";
+    }
+    quickAlbumOpen.value = true;
+    notice.value = "Cover uploaded. Enter playlist name to finish linking.";
+  } catch (cause) {
+    error.value = cause.message || "Cover could not be uploaded.";
+  } finally {
+    isUploadingCover.value = false;
+    event.target.value = "";
+  }
+}
+
+async function uploadQuickAlbumCover(event) {
+  const file = event.target.files?.[0];
+  if (!file) return;
+  resetMessages();
+  isUploadingCover.value = true;
+  try {
+    quickAlbumCoverUrl.value = await uploadCoverFile(file);
+  } catch (cause) {
+    error.value = cause.message || "Cover could not be uploaded.";
+  } finally {
+    isUploadingCover.value = false;
+    event.target.value = "";
+  }
+}
+
+function toggleQuickAlbum() {
+  quickAlbumOpen.value = !quickAlbumOpen.value;
+  if (quickAlbumOpen.value && !quickAlbumTitle.value && draft.title) {
+    quickAlbumTitle.value = draft.title;
+  }
+  resetMessages();
+}
+
+async function saveQuickAlbum() {
+  resetMessages();
+  if (!quickAlbumTitle.value.trim()) {
+    error.value = "Enter a playlist name.";
+    return;
+  }
+  if (!draft.artist_id) {
+    error.value = "Select an artist for this tone first.";
+    return;
+  }
+  isSaving.value = true;
+  try {
+    const payload = {
+      title: quickAlbumTitle.value.trim(),
+      artist: draft.artist.trim(),
+      artist_id: draft.artist_id,
+      cover_url: quickAlbumCoverUrl.value.trim(),
+      year: quickAlbumYear.value === "" ? null : Number(quickAlbumYear.value),
+      notes: "",
+    };
+    const saved = await apiRequest("/api/albums", {
+      method: "POST",
+      body: JSON.stringify(payload),
+    });
+    albums.value.push(saved);
+    draft.album_id = saved.id;
+    quickAlbumOpen.value = false;
+    quickAlbumTitle.value = "";
+    quickAlbumYear.value = "";
+    quickAlbumCoverUrl.value = "";
+    notice.value = "Playlist created and linked with album cover.";
+  } catch (cause) {
+    error.value = cause.message;
+  } finally {
+    isSaving.value = false;
   }
 }
 
@@ -403,9 +593,18 @@ async function saveAlbum() {
     const index = albums.value.findIndex((album) => album.id === saved.id);
     if (index < 0) albums.value.push(saved);
     else albums.value.splice(index, 1, saved);
+    if (albumReturnSection.value === "songs") {
+      albumReturnSection.value = null;
+      section.value = "songs";
+      draft.album_id = saved.id;
+      notice.value = "Playlist saved and selected.";
+      return;
+    }
+    albumReturnSection.value = null;
     selectedAlbumId.value = saved.id;
     editAlbum(saved);
-    notice.value = "Album saved to your library.";
+    isEditingAlbum.value = false;
+    notice.value = "Playlist saved to your library.";
   } catch (cause) {
     error.value = cause.message;
   } finally {
@@ -444,6 +643,7 @@ async function saveArtist() {
     }
     artistReturnSection.value = null;
     editArtist(saved);
+    isEditingArtist.value = false;
     notice.value = "Artist saved to your library.";
   } catch (cause) {
     error.value = cause.message;
@@ -475,6 +675,7 @@ async function saveGear() {
     else gear.value.splice(index, 1, saved);
     selectedGearId.value = saved.id;
     editGear(saved);
+    isEditingGear.value = false;
     notice.value = "Gear saved to your library.";
   } catch (cause) {
     error.value = cause.message;
@@ -504,7 +705,7 @@ async function deleteAlbum() {
     albums.value = albums.value.filter((album) => album.id !== selectedAlbumId.value);
     songs.value = songs.value.map((song) => song.album_id === selectedAlbumId.value ? { ...song, album_id: null } : song);
     startNewAlbum();
-    notice.value = "Album deleted. Its tones are still in your library.";
+    notice.value = "Playlist deleted. Its tones are still in your library.";
   } catch (cause) {
     error.value = cause.message;
   }
@@ -693,7 +894,7 @@ watch(session, (current) => {
         <span class="nav-icon">♫</span> Song tones <span class="count">{{ songs.length }}</span>
       </button>
       <button class="sidebar-link" :class="{ active: section === 'albums' }" type="button" @click="section = 'albums'; resetMessages()">
-        <span class="nav-icon">▣</span> Albums <span class="count">{{ albums.length }}</span>
+        <span class="nav-icon">▣</span> Playlists <span class="count">{{ albums.length }}</span>
       </button>
       <button class="sidebar-link" :class="{ active: section === 'gear' }" type="button" @click="section = 'gear'; resetMessages()">
         <span class="nav-icon">⌁</span> Gear <span class="count">{{ gear.length }}</span>
@@ -702,10 +903,6 @@ watch(session, (current) => {
         <span class="nav-icon">♙</span> Artists <span class="count">{{ artists.length }}</span>
       </button>
       <div class="sidebar-bottom">
-        <div class="sidebar-tip">
-          <span class="tip-icon">✳</span>
-          <p><strong>Good tones are worth keeping.</strong><br />Save the settings, skip the guessing next time.</p>
-        </div>
         <div class="profile">
           <span class="avatar">{{ session.user.email?.slice(0, 1).toUpperCase() }}</span>
           <span class="profile-email">{{ session.user.email }}</span>
@@ -716,21 +913,21 @@ watch(session, (current) => {
 
     <section class="main-area">
       <header class="topbar">
-        <div class="breadcrumb">Your library <span>/</span> <strong>{{ section === "songs" ? "Song tones" : section === "albums" ? "Albums" : section === "artists" ? "Artists" : "Gear" }}</strong></div>
+        <div class="breadcrumb">Your library <span>/</span> <strong>{{ section === "songs" ? "Song tones" : section === "albums" ? "Playlists" : section === "artists" ? "Artists" : "Gear" }}</strong></div>
         <button class="button button-primary top-add" type="button" @click="section === 'songs' ? startNewSong() : section === 'albums' ? startNewAlbum() : section === 'artists' ? startNewArtist() : startNewGear()">
-          ＋ <span>{{ section === "songs" ? "New tone" : section === "albums" ? "New album" : section === "artists" ? "New artist" : "Add gear" }}</span>
+          ＋ <span>{{ section === "songs" ? "New tone" : section === "albums" ? "New playlist" : section === "artists" ? "New artist" : "Add gear" }}</span>
         </button>
       </header>
       <div class="workspace">
         <section class="library-pane">
           <div class="page-heading">
-            <p class="eyebrow">{{ section === "songs" ? "THE SOUND OF YOUR SONGS" : section === "albums" ? "YOUR RECORD COLLECTION" : section === "artists" ? "YOUR ARTIST DIRECTORY" : "YOUR PERSONAL RIG" }}</p>
-            <h1>{{ section === "songs" ? "Your tones" : section === "albums" ? "Your albums" : section === "artists" ? "Your artists" : "Your gear" }}<span class="heading-dot">.</span></h1>
-            <p class="muted">{{ section === "songs" ? "A little memory for the sounds you love." : section === "albums" ? "Keep records and their guitar tones together." : section === "artists" ? "Keep names consistent across tones and albums." : "Save the instruments and amps behind your sound." }}</p>
+            <p class="eyebrow">{{ section === "songs" ? "THE SOUND OF YOUR SONGS" : section === "albums" ? "YOUR PLAYLIST COLLECTION" : section === "artists" ? "YOUR ARTIST DIRECTORY" : "YOUR PERSONAL RIG" }}</p>
+            <h1>{{ section === "songs" ? "Your tones" : section === "albums" ? "Your playlists" : section === "artists" ? "Your artists" : "Your gear" }}<span class="heading-dot">.</span></h1>
+            <p class="muted">{{ section === "songs" ? "A little memory for the sounds you love." : section === "albums" ? "Keep records and their guitar tones together." : section === "artists" ? "Keep names consistent across tones and playlists." : "Save the instruments and amps behind your sound." }}</p>
           </div>
           <label class="search-box">
             <span aria-hidden="true">⌕</span>
-            <input v-model="search" type="search" :placeholder="section === 'songs' ? 'Find a song or artist…' : section === 'albums' ? 'Find an album or artist…' : section === 'artists' ? 'Find an artist…' : 'Find gear…'" :aria-label="`Search ${section}`" />
+            <input v-model="search" type="search" :placeholder="section === 'songs' ? 'Find a song or artist…' : section === 'albums' ? 'Find a playlist or artist…' : section === 'artists' ? 'Find an artist…' : 'Find gear…'" :aria-label="`Search ${section}`" />
           </label>
           <template v-if="section === 'songs'">
             <div class="list-heading"><span>YOUR SONGS</span><span>{{ filteredSongs.length }} {{ filteredSongs.length === 1 ? "TONE" : "TONES" }}</span></div>
@@ -760,7 +957,7 @@ watch(session, (current) => {
           </div>
           </template>
           <template v-else-if="section === 'albums'">
-            <div class="list-heading"><span>YOUR ALBUMS</span><span>{{ filteredAlbums.length }} {{ filteredAlbums.length === 1 ? "ALBUM" : "ALBUMS" }}</span></div>
+            <div class="list-heading"><span>YOUR PLAYLISTS</span><span>{{ filteredAlbums.length }} {{ filteredAlbums.length === 1 ? "PLAYLIST" : "PLAYLISTS" }}</span></div>
             <div v-if="isLoading" class="list-state">Loading your library…</div>
             <div v-else-if="filteredAlbums.length" class="song-list">
               <button v-for="album in filteredAlbums" :key="album.id" class="song-row" :class="{ selected: selectedAlbumId === album.id }" type="button" @click="editAlbum(album)">
@@ -774,9 +971,9 @@ watch(session, (current) => {
             </div>
             <div v-else class="empty-list">
               <span class="empty-note">▣</span>
-              <strong>{{ search ? "No matching albums." : "Your collection starts here." }}</strong>
-              <span>Add album details and artwork, then link tones to the record.</span>
-              <button v-if="!search" class="text-button" type="button" @click="startNewAlbum">Add your first album <span>→</span></button>
+              <strong>{{ search ? "No matching playlists." : "Your collection starts here." }}</strong>
+              <span>Add playlist details and artwork, then link tones to the record.</span>
+              <button v-if="!search" class="text-button" type="button" @click="startNewAlbum">Add your first playlist <span>→</span></button>
             </div>
           </template>
           <template v-else-if="section === 'artists'">
@@ -827,7 +1024,10 @@ watch(session, (current) => {
                 <p class="eyebrow">{{ selectedId ? "EDIT YOUR SETTINGS" : "CAPTURE A SOUND" }}</p>
                 <h2>{{ selectedId ? "Make it yours." : "New song tone." }}</h2>
               </div>
-              <span class="record-glyph">◉</span>
+              <div v-if="currentSongCoverUrl" class="song-header-art">
+                <img :src="currentSongCoverUrl" alt="Cover preview" />
+              </div>
+              <span v-else class="record-glyph">◉</span>
             </div>
             <fieldset class="editor-fields" :disabled="selectedId && !isEditing">
             <div class="field-grid song-fields">
@@ -850,12 +1050,122 @@ watch(session, (current) => {
                 <span v-if="artistSearch && !draft.artist_id" class="artist-hint">Choose an artist from the results.</span>
                 <button class="artist-create-link" type="button" @click="startNewArtist('songs')">＋ Add a new artist</button>
               </label>
-              <label class="field">ALBUM
+              <label class="field">PLAYLIST
                 <select v-model="draft.album_id">
-                  <option value="">No album linked</option>
+                  <option value="">No playlist linked</option>
                   <option v-for="album in albums" :key="album.id" :value="album.id">{{ album.title }}{{ album.artist ? ` — ${album.artist}` : "" }}</option>
                 </select>
+                <button class="artist-create-link" type="button" @click="toggleQuickAlbum">
+                  ＋ {{ quickAlbumOpen ? 'Cancel new playlist' : 'Add a new playlist' }}
+                </button>
               </label>
+
+              <!-- Album Cover section for Song -->
+              <div class="field wide-field song-cover-container">
+                <div class="song-cover-box">
+                  <div class="song-cover-preview">
+                    <img v-if="currentSongCoverUrl || quickAlbumCoverUrl" :src="currentSongCoverUrl || quickAlbumCoverUrl" alt="Album artwork" />
+                    <span v-else class="song-cover-placeholder">▣</span>
+                  </div>
+                  <div class="song-cover-details">
+                    <div class="song-cover-header">
+                      <span class="cover-eyebrow">ALBUM COVER</span>
+                      <span v-if="currentSongAlbum" class="cover-album-name">{{ currentSongAlbum.title }}</span>
+                      <span v-else-if="quickAlbumOpen" class="cover-album-name muted">{{ quickAlbumTitle || 'New playlist' }}</span>
+                      <span v-else class="cover-album-name muted">No playlist linked</span>
+                    </div>
+                    <div class="song-cover-actions">
+                      <!-- If an album is selected -->
+                      <template v-if="currentSongAlbum">
+                        <label class="button button-secondary cover-upload-btn" :class="{ disabled: isUploadingCover || (selectedId && !isEditing) }">
+                          <input
+                            type="file"
+                            accept="image/jpeg,image/png,.jpg,.jpeg,.png"
+                            :disabled="isUploadingCover || (selectedId && !isEditing)"
+                            style="display:none"
+                            @change="uploadCoverForSelectedAlbum"
+                          />
+                          <span>{{ isUploadingCover ? 'Uploading…' : (currentSongAlbum.cover_url ? 'Change cover' : '＋ Add album cover') }}</span>
+                        </label>
+                        <button
+                          v-if="currentSongAlbum.cover_url"
+                          class="text-button"
+                          type="button"
+                          :disabled="selectedId && !isEditing"
+                          @click="removeSelectedAlbumCover"
+                        >
+                          Remove cover
+                        </button>
+                      </template>
+                      <!-- If quick album panel is open -->
+                      <template v-else-if="quickAlbumOpen">
+                        <label class="button button-secondary cover-upload-btn" :class="{ disabled: isUploadingCover }">
+                          <input
+                            type="file"
+                            accept="image/jpeg,image/png,.jpg,.jpeg,.png"
+                            :disabled="isUploadingCover"
+                            style="display:none"
+                            @change="uploadQuickAlbumCover"
+                          />
+                          <span>{{ isUploadingCover ? 'Uploading…' : (quickAlbumCoverUrl ? 'Change image' : 'Choose cover image') }}</span>
+                        </label>
+                        <button
+                          v-if="quickAlbumCoverUrl"
+                          class="text-button"
+                          type="button"
+                          @click="quickAlbumCoverUrl = ''"
+                        >
+                          Clear image
+                        </button>
+                      </template>
+                      <!-- If no album linked and quick album closed -->
+                      <template v-else>
+                        <label class="button button-secondary cover-upload-btn" :class="{ disabled: isUploadingCover || (selectedId && !isEditing) }">
+                          <input
+                            type="file"
+                            accept="image/jpeg,image/png,.jpg,.jpeg,.png"
+                            :disabled="isUploadingCover || (selectedId && !isEditing)"
+                            style="display:none"
+                            @change="uploadCoverForNewAlbum"
+                          />
+                          <span>{{ isUploadingCover ? 'Uploading…' : '＋ Add album cover' }}</span>
+                        </label>
+                        <span class="upload-hint">Upload a cover to create and link a playlist for this tone.</span>
+                      </template>
+                    </div>
+                  </div>
+                </div>
+
+                <!-- Quick Album Panel -->
+                <div v-if="quickAlbumOpen" class="quick-album-panel">
+                  <div class="quick-album-title-row">
+                    <strong>NEW PLAYLIST FOR THIS TONE</strong>
+                    <button type="button" class="artist-create-link" @click="quickAlbumOpen = false">Cancel</button>
+                  </div>
+                  <div class="field-grid quick-album-grid">
+                    <label class="field wide-field">PLAYLIST NAME <span class="required">*</span>
+                      <input v-model="quickAlbumTitle" maxlength="120" placeholder="e.g. Electric Ladyland" />
+                    </label>
+                    <label class="field">RELEASE YEAR
+                      <input v-model="quickAlbumYear" type="number" min="1000" max="9999" placeholder="1968" />
+                    </label>
+                    <label class="field">COVER IMAGE URL
+                      <input v-model="quickAlbumCoverUrl" type="url" placeholder="https://…" />
+                    </label>
+                  </div>
+                  <div class="quick-album-buttons">
+                    <button class="button button-secondary" type="button" @click="startNewAlbum('songs')">Full playlist page →</button>
+                    <button
+                      class="button button-primary"
+                      type="button"
+                      :disabled="isSaving || isUploadingCover || !quickAlbumTitle.trim()"
+                      @click="saveQuickAlbum"
+                    >
+                      {{ isSaving ? 'Saving…' : 'Save & Link Playlist' }}
+                    </button>
+                  </div>
+                </div>
+              </div>
             </div>
             <div class="form-divider"><span>YOUR RIG</span><i></i></div>
             <div class="field-grid amp-fields">
@@ -938,20 +1248,51 @@ watch(session, (current) => {
 
         <section v-else-if="section === 'albums'" class="editor-pane">
           <div class="editor-topline">
-            <div><span class="status-dot"></span> {{ selectedAlbumId ? "SAVED ALBUM" : "NEW ALBUM" }}</div>
-            <button v-if="selectedAlbumId" class="delete-button" type="button" @click="deleteAlbum">Delete album</button>
+            <div><span class="status-dot"></span> {{ selectedAlbumId ? "SAVED PLAYLIST" : "NEW PLAYLIST" }}</div>
+            <button v-if="selectedAlbumId && !isEditingAlbum" class="edit-button" type="button" @click="isEditingAlbum = true">Edit playlist</button>
+            <button v-if="selectedAlbumId" class="delete-button" type="button" @click="deleteAlbum">Delete playlist</button>
           </div>
-          <form class="tone-form" @submit.prevent="saveAlbum">
+          <!-- View mode: show songs in this playlist -->
+          <template v-if="selectedAlbumId && !isEditingAlbum">
             <div class="form-title-row">
-              <div><p class="eyebrow">{{ selectedAlbumId ? "EDIT YOUR COLLECTION" : "ADD A RECORD" }}</p><h2>{{ selectedAlbumId ? "Album details." : "New album." }}</h2></div>
+              <div>
+                <p class="eyebrow">PLAYLIST CONTENTS</p>
+                <h2>{{ albumDraft.title }}</h2>
+                <p class="muted" style="margin-top:2px">{{ albumDraft.artist || "Artist not set" }}{{ albumDraft.year ? ` · ${albumDraft.year}` : "" }}</p>
+              </div>
+              <div class="album-preview" style="margin:0;width:64px;height:64px">
+                <img v-if="albumDraft.cover_url" :src="albumDraft.cover_url" alt="Cover" />
+                <span v-else>▣</span>
+              </div>
+            </div>
+            <div class="form-divider"><span>SONGS IN THIS PLAYLIST</span><i></i><small>{{ songsForAlbum.length }}</small></div>
+            <div v-if="songsForAlbum.length" class="song-list" style="margin-top:8px">
+              <button v-for="song in songsForAlbum" :key="song.id" class="song-row" type="button" @click="editSong(song)">
+                <span class="song-art"><span>♫</span></span>
+                <span class="song-copy"><strong>{{ song.title }}</strong><small>{{ song.artist || "Artist not set" }}</small></span>
+                <span class="song-arrow">›</span>
+              </button>
+            </div>
+            <div v-else class="empty-list" style="padding:18px 0">
+              <span class="empty-note">♫</span>
+              <strong>No songs linked yet.</strong>
+              <span>Link tones to this playlist using the playlist selector on a song.</span>
+            </div>
+            <p v-if="albumDraft.notes" class="muted" style="margin-top:18px;white-space:pre-wrap">{{ albumDraft.notes }}</p>
+            <p v-if="notice" class="form-message success-message" role="status">{{ notice }}</p>
+          </template>
+          <!-- Edit mode -->
+          <form v-else class="tone-form" @submit.prevent="saveAlbum">
+            <div class="form-title-row">
+              <div><p class="eyebrow">{{ selectedAlbumId ? "EDIT YOUR COLLECTION" : "ADD A RECORD" }}</p><h2>{{ selectedAlbumId ? "Playlist details." : "New playlist." }}</h2></div>
               <span class="record-glyph">▣</span>
             </div>
             <div class="album-preview">
-              <img v-if="albumDraft.cover_url" :src="albumDraft.cover_url" alt="Album cover preview" />
-              <span v-else>ALBUM<br />ARTWORK</span>
+              <img v-if="albumDraft.cover_url" :src="albumDraft.cover_url" alt="Playlist cover preview" />
+              <span v-else>PLAYLIST<br />ARTWORK</span>
             </div>
             <div class="field-grid">
-              <label class="field wide-field">ALBUM NAME <span class="required">*</span>
+              <label class="field wide-field">PLAYLIST NAME <span class="required">*</span>
                 <input v-model="albumDraft.title" maxlength="120" placeholder="e.g. Are You Experienced" required />
               </label>
               <label class="field">ARTIST
@@ -987,8 +1328,8 @@ watch(session, (current) => {
             <p v-if="error" class="form-message error-message" role="alert">{{ error }}</p>
             <p v-if="notice" class="form-message success-message" role="status">{{ notice }}</p>
             <div class="save-row">
-              <span class="save-hint">Link tones using the album selector.</span>
-              <button class="button button-primary save-button" type="submit" :disabled="isSaving || isUploadingCover">{{ isUploadingCover ? "Uploading…" : isSaving ? "Saving…" : selectedAlbumId ? "Save changes" : "Save album" }} <span>→</span></button>
+              <span class="save-hint">Link tones using the playlist selector.</span>
+              <button class="button button-primary save-button" type="submit" :disabled="isSaving || isUploadingCover">{{ isUploadingCover ? "Uploading…" : isSaving ? "Saving…" : selectedAlbumId ? "Save changes" : "Save playlist" }} <span>→</span></button>
             </div>
           </form>
         </section>
@@ -996,9 +1337,55 @@ watch(session, (current) => {
         <section v-else-if="section === 'artists'" class="editor-pane">
           <div class="editor-topline">
             <div><span class="status-dot"></span> {{ selectedArtistId ? "SAVED ARTIST" : "NEW ARTIST" }}</div>
+            <button v-if="selectedArtistId && !isEditingArtist" class="edit-button" type="button" @click="isEditingArtist = true">Edit artist</button>
             <button v-if="selectedArtistId" class="delete-button" type="button" @click="deleteArtist">Delete artist</button>
           </div>
-          <form class="tone-form" @submit.prevent="saveArtist">
+          <!-- View mode: show songs & playlists for this artist -->
+          <template v-if="selectedArtistId && !isEditingArtist">
+            <div class="form-title-row">
+              <div>
+                <p class="eyebrow">ARTIST OVERVIEW</p>
+                <h2>{{ artistDraft.name }}</h2>
+                <p v-if="artistDraft.notes" class="muted" style="margin-top:2px;white-space:pre-wrap">{{ artistDraft.notes }}</p>
+              </div>
+              <span class="record-glyph">♙</span>
+            </div>
+            <div class="form-divider"><span>SONGS</span><i></i><small>{{ songsForArtist.length }}</small></div>
+            <div v-if="songsForArtist.length" class="song-list" style="margin-top:8px">
+              <button v-for="song in songsForArtist" :key="song.id" class="song-row" type="button" @click="editSong(song)">
+                <span class="song-art">
+                  <img v-if="albums.find((a) => a.id === song.album_id)?.cover_url" :src="albums.find((a) => a.id === song.album_id).cover_url" alt="" />
+                  <span v-else>♫</span>
+                </span>
+                <span class="song-copy"><strong>{{ song.title }}</strong><small>{{ albums.find((a) => a.id === song.album_id)?.title || "No playlist" }}</small></span>
+                <span class="song-arrow">›</span>
+              </button>
+            </div>
+            <div v-else class="empty-list" style="padding:18px 0">
+              <span class="empty-note">♫</span>
+              <strong>No songs yet.</strong>
+              <span>Create a tone and select this artist.</span>
+            </div>
+            <div class="form-divider" style="margin-top:22px"><span>PLAYLISTS</span><i></i><small>{{ albumsForArtist.length }}</small></div>
+            <div v-if="albumsForArtist.length" class="song-list" style="margin-top:8px">
+              <button v-for="album in albumsForArtist" :key="album.id" class="song-row" type="button" @click="editAlbum(album)">
+                <span class="song-art album-art">
+                  <img v-if="album.cover_url" :src="album.cover_url" alt="" />
+                  <span v-else>▣</span>
+                </span>
+                <span class="song-copy"><strong>{{ album.title }}</strong><small>{{ album.year || "Playlist" }}</small></span>
+                <span class="song-arrow">›</span>
+              </button>
+            </div>
+            <div v-else class="empty-list" style="padding:18px 0">
+              <span class="empty-note">▣</span>
+              <strong>No playlists yet.</strong>
+              <span>Create a playlist and select this artist.</span>
+            </div>
+            <p v-if="notice" class="form-message success-message" role="status">{{ notice }}</p>
+          </template>
+          <!-- Edit mode -->
+          <form v-else class="tone-form" @submit.prevent="saveArtist">
             <div class="form-title-row">
               <div><p class="eyebrow">{{ selectedArtistId ? "EDIT YOUR DIRECTORY" : "ADD AN ARTIST" }}</p><h2>{{ selectedArtistId ? "Artist details." : "New artist." }}</h2></div>
               <span class="record-glyph">♙</span>
@@ -1014,7 +1401,7 @@ watch(session, (current) => {
             <p v-if="error" class="form-message error-message" role="alert">{{ error }}</p>
             <p v-if="notice" class="form-message success-message" role="status">{{ notice }}</p>
             <div class="save-row">
-              <span class="save-hint">Select this artist when creating tones and albums.</span>
+              <span class="save-hint">Select this artist when creating tones and playlists.</span>
               <button class="button button-primary save-button" type="submit" :disabled="isSaving">{{ isSaving ? "Saving…" : selectedArtistId ? "Save changes" : "Save artist" }} <span>→</span></button>
             </div>
           </form>
@@ -1023,6 +1410,7 @@ watch(session, (current) => {
         <section v-else class="editor-pane">
           <div class="editor-topline">
             <div><span class="status-dot"></span> {{ selectedGearId ? "SAVED GEAR" : "NEW GEAR" }}</div>
+            <button v-if="selectedGearId && !isEditingGear" class="edit-button" type="button" @click="isEditingGear = true">Edit gear</button>
             <button v-if="selectedGearId" class="delete-button" type="button" @click="deleteGear">Delete gear</button>
           </div>
           <form class="tone-form" @submit.prevent="saveGear">
@@ -1030,6 +1418,7 @@ watch(session, (current) => {
               <div><p class="eyebrow">{{ selectedGearId ? "EDIT YOUR RIG" : "CONFIGURE YOUR RIG" }}</p><h2>{{ selectedGearId ? "Gear settings." : "Add to your rig." }}</h2></div>
               <span class="record-glyph">⌁</span>
             </div>
+            <fieldset class="editor-fields" :disabled="selectedGearId && !isEditingGear">
             <div class="field-grid">
               <label class="field wide-field">GEAR NAME <span class="required">*</span>
                 <input v-model="gearDraft.name" maxlength="120" placeholder="e.g. Studio Deluxe" required />
@@ -1076,8 +1465,9 @@ watch(session, (current) => {
             <p v-if="notice" class="form-message success-message" role="status">{{ notice }}</p>
             <div class="save-row">
               <span class="save-hint">Private to your library.</span>
-              <button class="button button-primary save-button" type="submit" :disabled="isSaving">{{ isSaving ? "Saving…" : selectedGearId ? "Save changes" : "Save gear" }} <span>→</span></button>
+              <button class="button button-primary save-button" type="submit" :disabled="isSaving || (selectedGearId && !isEditingGear)">{{ isSaving ? "Saving…" : selectedGearId ? "Save changes" : "Save gear" }} <span>→</span></button>
             </div>
+            </fieldset>
           </form>
         </section>
       </div>

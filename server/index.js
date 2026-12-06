@@ -14,8 +14,7 @@ const currentDirectory = path.dirname(fileURLToPath(import.meta.url));
 app.use(express.json({ limit: "32kb" }));
 
 if (!supabaseUrl || !supabaseKey) {
-  console.error("SUPABASE_URL and SUPABASE_ANON_KEY must be configured.");
-  process.exit(1);
+  throw new Error("SUPABASE_URL and SUPABASE_ANON_KEY must be configured.");
 }
 
 const authClient = createClient(supabaseUrl, supabaseKey, {
@@ -261,6 +260,10 @@ app.use((error, _req, res, _next) => {
   return res.status(500).json({ error: "The request could not be completed." });
 });
 
-app.listen(port, () => {
-  console.log(`Tonebook server listening on http://localhost:${port}`);
-});
+if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+  app.listen(port, () => {
+    console.log(`Tonebook server listening on http://localhost:${port}`);
+  });
+}
+
+export default app;

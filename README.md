@@ -9,7 +9,7 @@ Tonebook is a private web app for keeping guitar tones with their songs and albu
 
 ## Supabase setup
 
-1. In the Supabase dashboard, open **SQL Editor** and run [`supabase/schema.sql`](./supabase/schema.sql).
+1. In the Supabase dashboard, open **SQL Editor** and run [`client/supabase/schema.sql`](./client/supabase/schema.sql).
 2. Copy the project URL and publishable/anon key from **Project Settings → API**.
 3. Copy `.env.example` to `.env` and fill in both server and `VITE_` Supabase values with that URL and key. Use only the publishable/anon key here; never put a service-role key in the browser or this app's environment.
 4. In **Authentication → URL Configuration**, set the local site URL to `http://localhost:5173` while developing. Configure the deployed app URL before production use.
@@ -40,16 +40,19 @@ For a production build, run `npm run build` and then `npm start`. Express serves
 - Add or remove named controls; retain extra playing notes
 - Responsive layout for desktop and mobile
 
-## Deploy without running VS Code
+## Deploy to Vercel
 
-The simplest deployment for this project is a **Render Web Service** (or a similar Node.js host such as Railway). The existing Express server serves both the built Vue site and the authenticated API, so it can be deployed as one service:
+The Vue app is built as a static site, and the Express API is exposed as a Vercel serverless function. Connect this repository to a Vercel project or deploy it with the Vercel CLI. The build command and output directory are configured in [`vercel.json`](./vercel.json).
 
-1. Push the project to a GitHub repository and create a Render **Web Service** connected to it.
-2. Set the build command to `npm install && npm run build` and the start command to `npm start`.
-3. Add `SUPABASE_URL`, `SUPABASE_ANON_KEY`, `VITE_SUPABASE_URL`, and `VITE_SUPABASE_ANON_KEY` as Render environment variables. Use your Supabase project URL and publishable/anon key for both key entries; do not use a service-role key.
-4. Deploy. Render will build and start the app, and can automatically redeploy whenever you push changes to the connected branch.
-5. In Supabase **Authentication → URL Configuration**, set the site URL to your deployed HTTPS address. Add any local or preview URLs you use to the redirect URL allowlist.
+Before deploying, add these environment variables to the Vercel project for **Production**, **Preview**, and **Development** as needed:
 
-Vercel is possible, but is not the easiest fit for the current long-running Express server; it would need an API-functions adaptation. Render/Railway can run the app as-is. Album image uploads use the `album-covers` Supabase Storage bucket configured by the schema.
+- `SUPABASE_URL`
+- `SUPABASE_ANON_KEY`
+- `VITE_SUPABASE_URL`
+- `VITE_SUPABASE_ANON_KEY`
 
-After updating the app, run the current [`supabase/schema.sql`](./supabase/schema.sql) in the Supabase SQL Editor. It creates the artist directory and cover storage bucket, and links existing song/album artist names to new artist rows without deleting the original records.
+Use the Supabase project URL and publishable/anon key for both key entries. Never use a service-role key. The `VITE_` variables are embedded in the client build, so only use the publishable/anon key.
+
+After deployment, set the deployed HTTPS address as the Supabase **Authentication → URL Configuration** site URL and add any preview URLs to its redirect URL allowlist. Album image uploads use the `album-covers` Supabase Storage bucket configured by the schema.
+
+After updating the app, run the current [`client/supabase/schema.sql`](./client/supabase/schema.sql) in the Supabase SQL Editor. It creates the artist directory and cover storage bucket, and links existing song/album artist names to new artist rows without deleting the original records.

@@ -335,6 +335,125 @@ code { background: #272032; color: #eeeaf4; }
 .button-secondary { border: 1px solid #423153; background: #211a2b; color: var(--lime); }
 .artist-art { font-weight: 700; }
 
+.song-header-art {
+  width: 38px;
+  height: 38px;
+  border-radius: 6px;
+  overflow: hidden;
+  border: 1px solid #393044;
+  background: #272032;
+  flex: 0 0 auto;
+}
+.song-header-art img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+.song-cover-container {
+  display: grid;
+  gap: 10px;
+}
+
+.song-cover-box {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  padding: 10px 14px;
+  border: 1px solid #342d3c;
+  border-radius: 6px;
+  background: #17141e;
+}
+.song-cover-preview {
+  width: 44px;
+  height: 44px;
+  display: grid;
+  place-items: center;
+  border-radius: 5px;
+  overflow: hidden;
+  border: 1px solid #393044;
+  background: #272032;
+  color: var(--lime);
+  flex: 0 0 44px;
+}
+.song-cover-preview img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+.song-cover-placeholder {
+  font-size: 18px;
+}
+.song-cover-details {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  min-width: 0;
+  flex: 1;
+}
+.song-cover-header {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+}
+.cover-eyebrow {
+  color: #aaa3b4;
+  font-family: "DM Mono", monospace;
+  font-size: 8px;
+  letter-spacing: .65px;
+}
+.cover-album-name {
+  font-size: 11px;
+  font-weight: 600;
+  color: #f1edf6;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.song-cover-actions {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+.cover-upload-btn {
+  height: 28px;
+  min-height: 28px;
+  padding: 0 10px;
+  font-size: 9px;
+  cursor: pointer;
+}
+.cover-upload-btn.disabled {
+  opacity: .5;
+  pointer-events: none;
+}
+.quick-album-panel {
+  padding: 14px;
+  border: 1px solid #423153;
+  border-radius: 6px;
+  background: #1c1626;
+  display: grid;
+  gap: 12px;
+}
+.quick-album-title-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.quick-album-title-row strong {
+  font-size: 10px;
+  color: #f1edf6;
+  font-family: "DM Mono", monospace;
+  letter-spacing: .8px;
+}
+.quick-album-buttons {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+  margin-top: 4px;
+}
+
 @media (max-width: 700px) {
   .sidebar {
     display: grid;
